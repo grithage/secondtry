@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Bitcoin Predictor - Advanced</title>
+<style>
+  body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background: linear-gradient(135deg,#0f2027,#203a43,#2c5364);
+    color: #f0f0f0;
+    margin: 0;
+    padding: 20px;
+  }
+  .container { max-width: 900px; margin:auto; }
+  h1 { color:#00ff99; text-align:center; margin-bottom:10px; }
+  h2 { color:#00e676; margin-top:30px; }
+  input { padding:10px; border-radius:6px; border:none; width:200px; margin-right:10px; }
+  button {
+    padding:10px 15px;
+    border:none;
+    border-radius:6px;
+    cursor:pointer;
+    background:#00e676;
+    color:#000;
+    font-weight:bold;
+    margin-right:5px;
+    transition: background 0.2s;
+  }
+  button:hover { background:#00c853; }
+  .section {
+    background: rgba(0,0,0,0.5);
+    border-radius:10px;
+    padding:15px;
+    margin-top:15px;
+  }
+  ul { list-style:none; padding-left:0; }
+  li {
+    padding:5px 0;
+    border-bottom:1px solid rgba(255,255,255,0.1);
+  }
+  strong { color:#fff; }
+  .active-pred { display:flex; justify-content:space-between; padding:5px 0; }
+  .prediction-card {
+    background: rgba(255,255,255,0.1);
+    border-radius:8px;
+    padding:10px;
+    margin-bottom:8px;
+    transition: transform 0.2s;
+  }
+  .prediction-card:hover { transform: scale(1.02); background: rgba(255,255,255,0.15); }
+  .up { color:#00ff99; font-weight:bold; }
+  .down { color:#ff5252; font-weight:bold; }
+  .confidence { font-size:0.9em; opacity:0.8; }
+</style>
+</head>
+<body>
+<div class="container">
+<h1>AI Bitcoin Predictor</h1>
+
+<input type="text" id="username" placeholder="Enter your name">
+<button onclick="placeAutoPrediction()">Auto-Predict BTC</button>
+
+<p id="price">Current BTC Price: $0</p>
+<div class="section" id="prediction"></div>
+
+<h2>Active Predictions</h2>
+<div class="section" id="active"></div>
+
+<h2>Prediction History / Stats</h2>
+<div class="section" id="stats"></div>
+</div>
+
+<script>
+let priceHistory = [];
+let activePredictions = [];
+let predictionHistory = [];
+let currentPrediction = null;
+
+// Fetch BTC price
+async function fetchPrice() {
+  try {
+    const res = await fetch('https://api.coingecko.com/api/v3/coins/bitcoin');
+    const data = await res.json();
+    const price = data.market_data.current_price.usd;
+    document.getElementById('price').textContent = `Current BTC Price: $${price.toLocaleString()}`;
+    priceHistory.push({price, timestamp: Date.now()});
+    if(priceHistory.length>200) priceHistory.shift();
+    return price;
+  } catch(e){ console.error(e); return 0; }
+}
+
+// RSI
+function calculateRSI(period=14){
+  if(priceHistory.length<period+1) return 50;
+  const prices = priceHistory.slice(-period-1).map(p=>p.price);
+  const deltas = prices.slice(1).map((p,i)=>p-prices[i]);
+  const gains = deltas.map(d=>d>0?d:0);
+  const losses = deltas.map(d=>d<0?-d:0);
+  const avgGain = gains.reduce((a,b)=>a+b,0)/period;
+  const avgLoss = losses.reduce((a,b)=>a+b,0)/period;
+  if(avgLoss===0) return 100;
+  const rs = avgGain/avgLoss;
+  return 100-(100/(1+rs));
+}
+
+// Momentum
+function calculateMomentum(minutes=10){
+  const now=Date.now();
+  const recent=priceHistory.filter(p=>now-p.timestamp<minutes*60*1000);
+  if(recent.length<2) return 0;
+  return recent[recent.length-1].price - recent[0].price;
+}
+
+// Moving Average
+function movingAverage(length){
+  if(priceHistory.length<length) return priceHistory[priceHistory.length-1]?.price || 0;
+  const slice=priceHistory.slice(-length);
+  return slice.reduce((a,b)=>a+b.price,0)/length;
+}
+
+// AI Prediction
+function getPredictionAI(){
+  if(priceHistory.length<15) return {prediction:'up', confidence:50, factors:[]};
+  let up=0, down=0, factors=[];
+  const rsi=calculateRSI();
+  if(rsi<30){up+=2; factors.push(`RSI oversold (${rsi.toFixed(1)})`);}
+  else if(rsi>70){down+=2; factors.push(`RSI overbought (${rsi.toFixed(1)})`);}
+  const mom=calculateMomentum();
+  if(mom>0){up+=1; factors.push(`Momentum +${mom.toFixed(2)}`);}
+  else if(mom<0){down+=1; factors.push(`Momentum ${mom.toFixed(2)}`);}
+  const maShort=movingAverage(5), maLong=movingAverage(15);
+  if(maShort>maLong){up+=1; factors.push("MA crossover up");}
+  else if(maShort<maLong){down+=1; factors.push("MA crossover down");}
+  let pred='up';
+  if(down>up) pred='down';
+  const confidence=Math.min(95,50+Math.abs(up-down)*10);
+  return {prediction: pred, confidence, factors};
+}
+
+// Place auto prediction
+async function placeAutoPrediction(){
+  const username=document.getElementById('username').value;
+  if(!username) return alert("Enter your name");
+  const price=await fetchPrice();
+  const pred=getPredictionAI();
+  const obj={
+    user:username,
+    prediction:pred.prediction,
+    confidence:pred.confidence,
+    factors:pred.factors,
+    startPrice:price,
+    startTime:Date.now(),
+    endTime:Date.now()+15*60*1000
+  };
+  activePredictions.push(obj);
+  currentPrediction=obj;
+  displayPrediction(obj);
+  updateActive();
+
+  setTimeout(async()=>{
+    const endPrice=priceHistory[priceHistory.length-1].price;
+    obj.endPrice=endPrice;
+    obj.result=(obj.prediction==='up' && endPrice>obj.startPrice) || (obj.prediction==='down' && endPrice<obj.startPrice)?'CORRECT':'WRONG';
+    obj.percentageChange=((endPrice-obj.startPrice)/obj.startPrice*100).toFixed(2);
+    predictionHistory.push(obj);
+    activePredictions=activePredictions.filter(p=>p!==obj);
+    updateActive();
+    updateStats();
+  },15*60*1000);
+}
+
+// Display prediction
+function displayPrediction(pred){
+  const container=document.getElementById('prediction');
+  container.innerHTML=`Prediction: <strong>${pred.prediction.toUpperCase()}</strong> | Confidence: ${pred.confidence}%<br>Factors: ${pred.factors.join(', ')}`;
+}
+
+// Update active predictions
+function updateActive(){
+  const username=document.getElementById('username').value;
+  const container=document.getElementById('active');
+  container.innerHTML='';
+  activePredictions.filter(p=>p.user===username).forEach(p=>{
+    const minutesLeft=Math.max(0,Math.floor((p.endTime-Date.now())/60000));
+    const div=document.createElement('div');
+    div.className='prediction-card';
+    div.innerHTML=`<span class="${p.prediction==='up'?'up':'down'}">${p.prediction.toUpperCase()}</span> | Start: $${p.startPrice.toLocaleString()} | Time left: ${minutesLeft} min | Confidence: ${p.confidence}%`;
+    container.appendChild(div);
+  });
+}
+
+// Update stats/history
+function updateStats(){
+  const username=document.getElementById('username').value;
+  const container=document.getElementById('stats');
+  const history=predictionHistory.filter(p=>p.user===username);
+  const total=history.length;
+  const correct=history.filter(p=>p.result==='CORRECT').length;
+  const accuracy=total?((correct/total)*100).toFixed(2):0;
+  container.innerHTML=`Total: ${total} | Correct: ${correct} | Accuracy: ${accuracy}%`;
+  if(history.length>0){
+    const ul=document.createElement('ul');
+    history.forEach(p=>{
+      const li=document.createElement('li');
+      li.innerHTML=`<span class="${p.prediction==='up'?'up':'down'}">${p.prediction.toUpperCase()}</span> | Start: $${p.startPrice.toLocaleString()} | End: $${p.endPrice.toLocaleString()} | ${p.result} | ${p.percentageChange}% | Confidence: ${p.confidence}%`;
+      ul.appendChild(li);
+    });
+    container.appendChild(ul);
+  }
+}
+
+// Auto update price and UI
+setInterval(async()=>{
+  await fetchPrice();
+  updateActive();
+  updateStats();
+},5000);
+
+</script>
+</body>
+</html>
+
